@@ -1,0 +1,72 @@
+# Compila BRUMA en la nube de GitHub (Mac y Windows) sin instalar nada en tu ordenador.
+# Sube este proyecto a un repositorio de GitHub -> pestaña "Actions" -> descarga los artefactos.
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: BRUMA-mac
+            extra: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          - os: windows-latest
+            name: BRUMA-windows
+            extra: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ordenar archivos (si se subieron sin carpetas)
+        shell: bash
+        run: |
+          if [ -f PluginProcessor.cpp ]; then
+            mkdir -p Source tools
+            mv *.h PluginProcessor.cpp PluginEditor.cpp Source/
+            mv *.cpp tools/
+          fi
+          ls -R Source tools
+
+      - name: Configurar
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.extra }}
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Tests del motor
+        shell: bash
+        run: |
+          cmake --build build --config Release --target BrumaTests
+          if [ -f build/Release/BrumaTests.exe ]; then build/Release/BrumaTests.exe; else build/BrumaTests; fi
+
+      - name: Empaquetar (mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir out
+          cp -R build/BRUMA_artefacts/Release/VST3/BRUMA.vst3 out/
+          cp -R build/BRUMA_artefacts/Release/AU/BRUMA.component out/
+          cp -R build/BRUMA_artefacts/Release/Standalone/BRUMA.app out/
+          cp -R "build/BRUMA_FX_artefacts/Release/VST3/BRUMA FX.vst3" out/
+          cp -R "build/BRUMA_FX_artefacts/Release/AU/BRUMA FX.component" out/
+          codesign --force --deep -s - out/BRUMA.vst3 out/BRUMA.component out/BRUMA.app "out/BRUMA FX.vst3" "out/BRUMA FX.component"
+          # ditto conserva permisos y estructura de los bundles (upload-artifact por sí solo los pierde)
+          cd out && ditto -c -k --sequesterRsrc . ../BRUMA-mac.zip && cd .. && rm -rf out && mkdir out && mv BRUMA-mac.zip out/
+
+      - name: Empaquetar (windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir out
+          cp -R build/BRUMA_artefacts/Release/VST3/BRUMA.vst3 out/
+          cp build/BRUMA_artefacts/Release/Standalone/BRUMA.exe out/
+          cp -R "build/BRUMA_FX_artefacts/Release/VST3/BRUMA FX.vst3" out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out
